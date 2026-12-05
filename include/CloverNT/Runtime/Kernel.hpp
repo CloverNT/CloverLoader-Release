@@ -187,6 +187,8 @@ private:
 
 namespace Detail {
 
+    inline std::atomic<bool> gBypassDetours{false};
+
     template <typename Sig>
     class DetourState;
 
@@ -243,16 +245,24 @@ namespace Detail {
             return pool;
         }
 
-        [[nodiscard]] auto allocate(const std::shared_ptr<State>& state) -> std::optional<std::pair<int, FnPtr>> {
+        [[nodiscard]] auto allocate(State* const state) -> std::optional<std::pair<int, FnPtr>> {
             std::lock_guard lock(mMutex);
             for (int i = 0; i < MaxSlots; ++i) {
                 if (!mOccupied[i] && mInFlight[i].load(std::memory_order_acquire) == 0) {
                     mOccupied[i] = true;
-                    mStates[i]   = state;
+                    mOriginalSlots[i].store(state != nullptr ? state->slot() : nullptr, std::memory_order_release);
+                    mStates[i].store(state, std::memory_order_release);
                     return std::pair{i, kTable[i]};
                 }
             }
             return std::nullopt;
+        }
+
+        void deactivate(const int index) noexcept {
+            if (index < 0 || index >= MaxSlots) {
+                return;
+            }
+            mStates[index].store(nullptr, std::memory_order_release);
         }
 
         void release(const int index) {
@@ -260,7 +270,8 @@ namespace Detail {
                 return;
             }
             std::lock_guard lock(mMutex);
-            mStates[index].reset();
+            mStates[index].store(nullptr, std::memory_order_release);
+            mOriginalSlots[index].store(nullptr, std::memory_order_release);
             mOccupied[index] = false;
         }
 
@@ -276,14 +287,30 @@ namespace Detail {
     private:
         DetourSlots() = default;
 
-        [[nodiscard]] auto state(const int index) -> std::shared_ptr<State> {
-            std::lock_guard lock(mMutex);
-            return mStates[index].lock();
+        static auto forwardOriginal(void** const slot, Args&&... args) -> R {
+            if (slot == nullptr) {
+                if constexpr (std::is_void_v<R>) {
+                    return;
+                } else {
+                    return R{};
+                }
+            }
+            Original<R(Args...)> original(slot);
+            if constexpr (std::is_void_v<R>) {
+                original(std::forward<Args>(args)...);
+            } else {
+                return original(std::forward<Args>(args)...);
+            }
         }
 
         template <int I>
         static auto trampoline(Args... args) -> R {
             auto& pool = instance();
+            if (gBypassDetours.load(std::memory_order_acquire)) {
+                return forwardOriginal(pool.mOriginalSlots[I].load(std::memory_order_acquire),
+                                       std::forward<Args>(args)...);
+            }
+
             pool.mInFlight[I].fetch_add(1, std::memory_order_acq_rel);
             struct InFlightGuard {
                 std::atomic<int>* counter;
@@ -292,13 +319,10 @@ namespace Detail {
                 }
             } inFlightGuard{&pool.mInFlight[I]};
 
-            auto held = pool.state(I);
-            if (!held) {
-                if constexpr (std::is_void_v<R>) {
-                    return;
-                } else {
-                    return R{};
-                }
+            auto* const held = pool.mStates[I].load(std::memory_order_acquire);
+            if (held == nullptr) {
+                return forwardOriginal(pool.mOriginalSlots[I].load(std::memory_order_acquire),
+                                       std::forward<Args>(args)...);
             }
             Original<R(Args...)> original(held->slot());
             if constexpr (std::is_void_v<R>) {
@@ -315,13 +339,18 @@ namespace Detail {
 
         static constexpr auto kTable = makeTable(std::make_integer_sequence<int, MaxSlots>{});
 
-        std::mutex                                 mMutex;
-        std::array<bool, MaxSlots>                 mOccupied{};
-        std::array<std::atomic<int>, MaxSlots>     mInFlight{};
-        std::array<std::weak_ptr<State>, MaxSlots> mStates{};
+        std::mutex                                mMutex;
+        std::array<bool, MaxSlots>                mOccupied{};
+        std::array<std::atomic<int>, MaxSlots>    mInFlight{};
+        std::array<std::atomic<State*>, MaxSlots> mStates{};
+        std::array<std::atomic<void**>, MaxSlots> mOriginalSlots{};
     };
 
 } // namespace Detail
+
+inline void bypassAllDetoursForExit() noexcept {
+    Detail::gBypassDetours.store(true, std::memory_order_release);
+}
 
 template <typename Sig>
 class Detour {
@@ -335,7 +364,7 @@ public:
             return self;
         }
         auto state      = std::make_shared<Detail::DetourStateImpl<Sig, D>>(std::forward<D>(detour));
-        auto allocation = Detail::DetourSlots<Sig>::instance().allocate(state);
+        auto allocation = Detail::DetourSlots<Sig>::instance().allocate(state.get());
         if (!allocation) {
             return self;
         }
@@ -379,6 +408,7 @@ public:
             mHandle = 0;
         }
         if (mSlot >= 0) {
+            Detail::DetourSlots<Sig>::instance().deactivate(mSlot);
             Detail::DetourSlots<Sig>::instance().drain(mSlot);
             Detail::DetourSlots<Sig>::instance().release(mSlot);
             mSlot = -1;

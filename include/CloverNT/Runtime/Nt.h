@@ -37,9 +37,15 @@ CloverNT_KERNEL_API CloverBool CloverNT_KERNEL_CALL CloverPacketCredential(Clove
 
 #define CLOVER_FAMILY_PACKET 0x00000001u
 #define CLOVER_FAMILY_CREDENTIAL 0x00000002u
-#define CLOVER_FAMILY_ALL 0x00000003u
+#define CLOVER_FAMILY_PATCHGUARD 0x00000004u
+#define CLOVER_FAMILY_ALL 0x00000007u
 
-CloverNT_KERNEL_API uint32_t CloverNT_KERNEL_CALL CloverGetLocked(void);
+#define CLOVER_PATCHGUARD_NEXT 0x00000008u
+#define CLOVER_PATCHGUARD_ACTIVE 0x00000001u
+#define CLOVER_PATCHGUARD_ENABLED 0x00000002u
+#define CLOVER_PATCHGUARD_STATE(lockedMask) (((uint32_t) (lockedMask) >> 2) & 0x3u)
+
+CloverNT_KERNEL_API uint32_t CloverNT_KERNEL_CALL CloverGetLocked();
 
 #if defined(__cplusplus)
 } /* extern "C" */

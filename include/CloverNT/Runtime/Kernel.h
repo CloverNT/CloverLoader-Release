@@ -31,17 +31,18 @@ typedef uint64_t CloverSubscription; /* event subscription handle (0 = invalid) 
 typedef uint64_t CloverAddress;      /* process virtual address                */
 typedef int32_t  CloverBool;         /* 0 = false, non-zero = true             */
 
-CloverNT_KERNEL_API CloverHook CloverNT_KERNEL_CALL CloverHookInline(CloverAddress address,
-                                                                     void*         detour,
-                                                                     int32_t       priority,
-                                                                     void**        outOriginal);
-CloverNT_KERNEL_API CloverHook CloverNT_KERNEL_CALL CloverHookImport(const char* module,
-                                                                     const char* importModule,
-                                                                     const char* symbol,
-                                                                     void*       detour,
-                                                                     int32_t     priority,
-                                                                     void**      outOriginal);
-CloverNT_KERNEL_API CloverBool CloverNT_KERNEL_CALL CloverHookRemove(CloverHook hook);
+CloverNT_KERNEL_API CloverHook CloverNT_KERNEL_CALL    CloverHookInline(CloverAddress address,
+                                                                        void*         detour,
+                                                                        int32_t       priority,
+                                                                        void**        outOriginal);
+CloverNT_KERNEL_API CloverHook CloverNT_KERNEL_CALL    CloverHookImport(const char* module,
+                                                                        const char* importModule,
+                                                                        const char* symbol,
+                                                                        void*       detour,
+                                                                        int32_t     priority,
+                                                                        void**      outOriginal);
+CloverNT_KERNEL_API CloverBool CloverNT_KERNEL_CALL    CloverHookRemove(CloverHook hook);
+CloverNT_KERNEL_API CloverAddress CloverNT_KERNEL_CALL CloverResolveHookTarget(CloverAddress trampolineAddress);
 
 CloverNT_KERNEL_API CloverAddress CloverNT_KERNEL_CALL CloverModuleBase(const char* module);
 CloverNT_KERNEL_API size_t CloverNT_KERNEL_CALL        CloverModuleSize(const char* module);
